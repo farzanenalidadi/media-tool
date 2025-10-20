@@ -2,6 +2,7 @@
 
 A Go-based command-line tool that recursively parses HLS master playlists, discovers all quality variants and alternate media renditions, and extracts detailed technical metadata including video codecs, resolutions, audio bitrates, channels, and languages. Supports both fast metadata-only mode and deep ffprobe-based analysis with JSON output.
 
+
 ### Prerequisites
 
 - Go
