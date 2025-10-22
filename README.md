@@ -1,9 +1,8 @@
 # Media Tool
 
-A Go-based command-line tool that recursively parses HLS master playlists, discovers all quality variants and alternate media renditions, and extracts detailed technical metadata including video codecs, resolutions, audio bitrates, channels, and languages. Supports both fast metadata-only mode and deep ffprobe-based analysis with JSON output.
+A Go-based CLI tool for analyzing HLS (HTTP Live Streaming) playlists and extracting media metadata. The tool uses concurrent parsing with goroutines and sync primitives (WaitGroup, Mutex) to recursively process master playlists and extract technical information including codecs, resolutions, bitrates, audio channels, and languages. It supports both fast metadata-only extraction from HLS manifests and deep segment analysis using ffprobe integration, with JSON output for easy integration.
 
-
-### Prerequisites
+## Prerequisites
 
 - Go
 - (Optional) `ffprobe` - for deep playlist/segment analysis
