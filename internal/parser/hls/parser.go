@@ -4,6 +4,7 @@ import (
 	"errors"
 	"mediaTool/internal/http"
 	"mediaTool/internal/util"
+	"sync"
 
 	"github.com/etherlabsio/go-m3u8/m3u8"
 	log "github.com/sirupsen/logrus"
@@ -24,6 +25,17 @@ func (item *MediaItem) Rendition() bool {
 
 type MediaCollection struct {
 	MediaItems []*MediaItem
+	lock       sync.Mutex
+}
+
+func (collection *MediaCollection) add(variant *Variant, media *Media, segmentURL string) {
+	collection.lock.Lock()
+	defer collection.lock.Unlock()
+	collection.MediaItems = append(collection.MediaItems, &MediaItem{
+		Variant:    variant,
+		Media:      media,
+		SegmentURL: segmentURL,
+	})
 }
 
 type Parser interface {
@@ -40,6 +52,8 @@ type parserContext struct {
 	baseURL         string
 	mediaCollection *MediaCollection
 	scannedUrl      map[string]any
+	workers         *sync.WaitGroup
+	lockScanUrl     *sync.Mutex
 }
 
 func newParserContext(url string) *parserContext {
@@ -49,8 +63,11 @@ func newParserContext(url string) *parserContext {
 		baseURL:        url,
 		mediaCollection: &MediaCollection{
 			MediaItems: []*MediaItem{},
+			lock:       sync.Mutex{},
 		},
-		scannedUrl: make(map[string]any),
+		scannedUrl:  make(map[string]any),
+		workers:     &sync.WaitGroup{},
+		lockScanUrl: &sync.Mutex{},
 	}
 }
 
@@ -71,20 +88,28 @@ func (p *parser) Parse(target string) (*MediaCollection, error) {
 
 	ctx := newParserContext(target)
 
+	ctx.workers.Add(1)
+
 	// Start the parsing process
-	p.parse(ctx)
+	go p.parse(ctx)
+
+	ctx.workers.Wait()
 
 	return ctx.mediaCollection, nil
 }
 
 func (p *parser) parse(ctx *parserContext) {
+	defer ctx.workers.Done()
+
+	ctx.lockScanUrl.Lock()
 	if _, scanned := ctx.scannedUrl[ctx.baseURL]; scanned {
+		ctx.lockScanUrl.Unlock()
 		return
 	}
+	ctx.scannedUrl[ctx.baseURL] = true
+	ctx.lockScanUrl.Unlock()
 
 	content, err := p.fetchContent(ctx.baseURL)
-
-	ctx.scannedUrl[ctx.baseURL] = true
 
 	if err != nil {
 		return
@@ -125,11 +150,12 @@ func (p *parser) parseMasterPlaylist(ctx *parserContext, playlist *m3u8.Playlist
 }
 
 func (p *parser) parseMediaPlaylist(ctx *parserContext) {
-	ctx.mediaCollection.MediaItems = append(ctx.mediaCollection.MediaItems, &MediaItem{
-		Variant:    ctx.currentVariant,
-		Media:      ctx.currentMedia,
-		SegmentURL: ctx.baseURL,
-	})
+	ctx.mediaCollection.add(ctx.currentVariant, ctx.currentMedia, ctx.baseURL)
+	//ctx.mediaCollection.MediaItems = append(ctx.mediaCollection.MediaItems, &MediaItem{
+	//	Variant:    ctx.currentVariant,
+	//	Media:      ctx.currentMedia,
+	//	SegmentURL: ctx.baseURL,
+	//})
 }
 
 func (p *parser) parseVariant(ctx *parserContext, variant *Variant) {
@@ -144,12 +170,15 @@ func (p *parser) parseVariant(ctx *parserContext, variant *Variant) {
 		return
 	}
 
-	p.parse(&parserContext{
+	ctx.workers.Add(1)
+	go p.parse(&parserContext{
 		currentMedia:    nil,
 		currentVariant:  variant,
 		baseURL:         resolvedURL,
 		mediaCollection: ctx.mediaCollection,
 		scannedUrl:      ctx.scannedUrl,
+		workers:         ctx.workers,
+		lockScanUrl:     ctx.lockScanUrl,
 	})
 }
 
@@ -165,12 +194,15 @@ func (p *parser) parseRendition(ctx *parserContext, variant *Variant, media *Med
 		return
 	}
 
-	p.parse(&parserContext{
+	ctx.workers.Add(1)
+	go p.parse(&parserContext{
 		currentVariant:  variant,
 		currentMedia:    media,
 		baseURL:         resolvedURL,
 		mediaCollection: ctx.mediaCollection,
 		scannedUrl:      ctx.scannedUrl,
+		workers:         ctx.workers,
+		lockScanUrl:     ctx.lockScanUrl,
 	})
 }
 

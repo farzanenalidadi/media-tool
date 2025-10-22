@@ -65,39 +65,57 @@ func TestParse_Success(t *testing.T) {
 
 	mc, err := p.Parse("http://example.com/master.m3u8")
 
-	segmentUrls := make([]string, 0)
-	variantsPerUrl := map[string][]*Variant{}
-	medias := make([]*Media, 0)
-	for _, mediaItem := range mc.MediaItems {
-		medias = append(medias, mediaItem.Media)
-		segmentUrls = append(segmentUrls, mediaItem.SegmentURL)
-		variantsPerUrl[mediaItem.Variant.URL] = append(variantsPerUrl[mediaItem.Variant.URL], mediaItem.Variant)
-
-	}
-
 	assert.NoError(t, err)
 	assert.NotNil(t, mc)
 	assert.NotNil(t, mc.MediaItems)
 	assert.Equal(t, 3, len(mc.MediaItems))
+
+	// Collect data for validation (order-independent due to concurrency)
+	segmentUrls := make([]string, 0)
+	variantsPerUrl := map[string][]*Variant{}
+	renditionCount := 0
+
+	for _, mediaItem := range mc.MediaItems {
+		segmentUrls = append(segmentUrls, mediaItem.SegmentURL)
+		if mediaItem.Variant != nil {
+			variantsPerUrl[mediaItem.Variant.URL] = append(variantsPerUrl[mediaItem.Variant.URL], mediaItem.Variant)
+		}
+		if mediaItem.Rendition() {
+			renditionCount++
+		}
+	}
+
 	assert.Contains(t, segmentUrls, "http://example.com/low.m3u8")
 	assert.Contains(t, segmentUrls, "http://example.com/high.m3u8")
 	assert.Contains(t, segmentUrls, "http://example.com/eng_audio.m3u8")
-	assert.Contains(t, segmentUrls, "http://example.com/eng_audio.m3u8")
 	assert.Contains(t, variantsPerUrl, "low.m3u8")
 	assert.Contains(t, variantsPerUrl, "high.m3u8")
-	assert.Equal(t, len(variantsPerUrl["low.m3u8"]), 1)
-	assert.Equal(t, len(variantsPerUrl["high.m3u8"]), 2)
-	assert.Equal(t, len(medias), 3)
-	//assert.Equal(t, mediaItem, mc.MediaItems[0])
-	//assert.Equal(t, "low.m3u8", mc.MediaItems[0].Variant.URL)
-	//assert.Equal(t, "1280000", mc.MediaItems[0].Variant.Bandwidth)
-	//assert.Equal(t, "2560000", mc.MediaItems[1].Variant.Bandwidth)
-	//assert.Equal(t, "2560000", mc.MediaItems[2].Variant.Bandwidth)
-	//assert.Equal(t, "en", *mc.MediaItems[2].Media.Language)
-	//assert.Equal(t, "audio", mc.MediaItems[2].Media.GroupId)
-	//assert.Equal(t, "eng_audio.m3u8", *mc.MediaItems[2].Media.URL)
-	//assert.True(t, mc.MediaItems[2].Rendition())
+	assert.Equal(t, 1, len(variantsPerUrl["low.m3u8"]))
+	assert.Equal(t, 2, len(variantsPerUrl["high.m3u8"]))
 
+	lowVariantItem := findMediaItemBySegmentURL(mc, "http://example.com/low.m3u8")
+	assert.NotNil(t, lowVariantItem)
+	assert.Equal(t, "low.m3u8", lowVariantItem.Variant.URL)
+	assert.Equal(t, "1280000", lowVariantItem.Variant.Bandwidth)
+	assert.Nil(t, lowVariantItem.Media)
+
+	highVariantItem := findMediaItemBySegmentURL(mc, "http://example.com/high.m3u8")
+	assert.NotNil(t, highVariantItem)
+	assert.Equal(t, "high.m3u8", highVariantItem.Variant.URL)
+	assert.Equal(t, "2560000", highVariantItem.Variant.Bandwidth)
+	assert.Nil(t, highVariantItem.Media)
+
+	audioRenditionItem := findMediaItemBySegmentURL(mc, "http://example.com/eng_audio.m3u8")
+	assert.NotNil(t, audioRenditionItem)
+	assert.Equal(t, "high.m3u8", audioRenditionItem.Variant.URL)
+	assert.Equal(t, "2560000", audioRenditionItem.Variant.Bandwidth)
+	assert.NotNil(t, audioRenditionItem.Media)
+	assert.Equal(t, "en", *audioRenditionItem.Media.Language)
+	assert.Equal(t, "audio", audioRenditionItem.Media.GroupId)
+	assert.Equal(t, "eng_audio.m3u8", *audioRenditionItem.Media.URL)
+	assert.True(t, audioRenditionItem.Rendition())
+
+	assert.Equal(t, 1, renditionCount)
 }
 
 func TestParse_Failure(t *testing.T) {
@@ -137,14 +155,33 @@ func TestParse_HandleMalformedMasterPlaylist(t *testing.T) {
 	assert.NotNil(t, mc)
 	assert.NotNil(t, mc.MediaItems)
 	assert.Len(t, mc.MediaItems, 2)
-	assert.NotNil(t, mc.MediaItems[0].Media)
-	assert.NotNil(t, mc.MediaItems[0].Variant)
-	assert.True(t, mc.MediaItems[0].Rendition())
-	assert.Nil(t, mc.MediaItems[1].Media)
-	assert.NotNil(t, mc.MediaItems[1].Variant)
-	//assert.False(t, mc.MediaItems[1].Rendition())
-	//assert.Equal(t, "master.m3u8", mc.MediaItems[0].Variant.URL)
-	//assert.Equal(t, "high.m3u8", mc.MediaItems[1].Variant.URL)
+
+	renditionCount := 0
+	nonRenditionCount := 0
+	segmentURLs := make([]string, 0)
+
+	for _, item := range mc.MediaItems {
+		assert.NotNil(t, item.Variant)
+		segmentURLs = append(segmentURLs, item.SegmentURL)
+
+		if item.Rendition() {
+			renditionCount++
+			assert.NotNil(t, item.Media)
+		} else {
+			nonRenditionCount++
+			assert.Nil(t, item.Media)
+		}
+	}
+
+	assert.Equal(t, 1, renditionCount)
+	assert.Equal(t, 1, nonRenditionCount)
+
+	assert.Contains(t, segmentURLs, "http://example.com/high.m3u8")
+	assert.Contains(t, segmentURLs, "http://example.com/eng_audio.m3u8")
+
+	for _, item := range mc.MediaItems {
+		assert.Equal(t, "high.m3u8", item.Variant.URL)
+	}
 }
 
 func TestParse_InvalidUrl(t *testing.T) {
@@ -166,6 +203,15 @@ func TestMediaItem_Rendition(t *testing.T) {
 	mediaItem.Media = nil
 
 	assert.False(t, mediaItem.Rendition())
+}
+
+func findMediaItemBySegmentURL(mc *MediaCollection, segmentURL string) *MediaItem {
+	for _, item := range mc.MediaItems {
+		if item.SegmentURL == segmentURL {
+			return item
+		}
+	}
+	return nil
 }
 
 type mockHttpClient struct {
